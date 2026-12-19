@@ -1,0 +1,921 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>estflilies, coded</title>
+<meta name="claude:search" content="A generative-art landing page: a dark start screen with a pulsing button. Clicking it sets off a curtain of golden and pink fireworks, then a big garden of pink and white lilies grows from particles and fine hairy lines while the camera zooms out. The flowers then separate and fly one by one together into a ribboned hand-tied bouquet with a pink bow, ending in a firework finale, with synthesized sound effects and a mute button. A fixed gentle breeze sways everything. Drag to rotate.">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#e9e4f2}
+body{background:radial-gradient(ellipse at 50% 42%,#171020 0%,#07050b 55%,#000 100%)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<style>
+#title{position:fixed;z-index:2;top:max(16px,env(safe-area-inset-top));left:18px;font-size:15px;letter-spacing:.04em;opacity:.85;pointer-events:none;white-space:nowrap;text-shadow:0 0 18px rgba(0,0,0,.8);transition:top 2.2s cubic-bezier(.6,0,.2,1),left 2.2s cubic-bezier(.6,0,.2,1),transform 2.2s cubic-bezier(.6,0,.2,1),font-size 2.2s cubic-bezier(.6,0,.2,1),letter-spacing 2.2s,opacity 1.8s}
+#title b{font-weight:600;color:#ff6fa3}
+#title.intro{top:44%;left:50%;transform:translate(-50%,-50%);font-size:clamp(26px,7.2vw,54px);letter-spacing:.14em;opacity:0}
+#title.intro.show{opacity:1}
+#start{position:fixed;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;padding-top:56vh;gap:26px;text-align:center;transition:opacity 1.1s;pointer-events:none}
+#start.gone{opacity:0}
+#start p{margin:0;font-size:12px;letter-spacing:.3em;text-transform:uppercase;opacity:.55;padding:0 16px}
+#go{position:relative;pointer-events:auto;font:inherit;font-size:14px;letter-spacing:.22em;text-transform:uppercase;color:#fff;background:rgba(255,111,163,.16);border:1px solid rgba(255,111,163,.65);padding:15px 36px;border-radius:999px;cursor:pointer;transition:background .2s}
+#go:hover:not([disabled]){background:rgba(255,111,163,.34)}
+#go[disabled]{opacity:.4;cursor:default}
+#go::before,#go::after{content:"";position:absolute;inset:-1px;border-radius:inherit;border:1px solid rgba(255,111,163,.55);animation:ring 2.6s ease-out infinite;pointer-events:none}
+#go::after{animation-delay:1.3s}
+@keyframes ring{from{transform:scale(1);opacity:.75}to{transform:scale(1.65,1.9);opacity:0}}
+#start.gone #go{pointer-events:none}
+#hint{position:fixed;left:0;right:0;bottom:calc(76px + env(safe-area-inset-bottom));text-align:center;font-size:12px;opacity:0;transition:opacity 1.5s;pointer-events:none;padding:0 16px}
+#hint.on{opacity:.45}
+#bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));padding:8px 10px;border-radius:999px;background:rgba(255,255,255,.07);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.1);z-index:2;opacity:0;pointer-events:none;transition:opacity 1.2s}
+#bar.on{opacity:1;pointer-events:auto}
+#bar button{font:inherit;font-size:12px;color:inherit;background:rgba(255,111,163,.18);border:1px solid rgba(255,111,163,.45);padding:6px 16px;border-radius:999px;cursor:pointer}
+#bar button:hover{background:rgba(255,111,163,.32)}
+#mute{position:fixed;z-index:2;top:max(14px,env(safe-area-inset-top));right:16px;font:inherit;font-size:12px;color:inherit;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);padding:6px 12px;border-radius:999px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity 1s}
+#mute.on{opacity:.8;pointer-events:auto}
+#err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;font-size:14px;opacity:.8;z-index:4}
+</style>
+<div id="title" class="intro">estflilies, <b>coded</b></div>
+<div id="start">
+  <p>a garden made of code</p>
+  <button id="go" type="button" disabled>preparing&hellip;</button>
+</div>
+<button id="mute" type="button">sound on</button>
+<div id="hint">drag to rotate</div>
+<div id="bar"><button id="replay" type="button">Replay</button></div>
+<div id="err">This scene needs WebGL, which this browser could not start.</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+"use strict";
+
+/* ---------- helpers ---------- */
+const V3 = THREE.Vector3, UP = new V3(0,1,0);
+const LIGHT = new V3(0.35,0.55,0.75).normalize();
+const small = Math.min(innerWidth, innerHeight) < 700;
+const QUAL = small ? 0.5 : 1;
+const GS = 1.6;
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const coarse = matchMedia("(pointer: coarse)").matches;
+
+const T_SEP = 26, T_G0 = 31, GAP = 1.7, DUR = 3.4, T_BOW = 51.5;   // bouquet timeline (seconds)
+const BOW_AT = (T_BOW - 3.0)/15.5*1.35;                             // when the bow pops in (bloom units)
+const Q = new V3(0,-3.0,0);                                          // where the stems are tied together
+
+let seedA = 11, seedB = 77;
+const rngA = () => { seedA = (seedA * 16807) % 2147483647; return (seedA - 1) / 2147483646; };
+const rngB = () => { seedB = (seedB * 16807) % 2147483647; return (seedB - 1) / 2147483646; };
+let rng = rngA;                       // garden uses stream A; bouquet extras use stream B so the garden never changes
+const rand = () => rng();
+function withB(fn){ const prev = rng; rng = rngB; try{ fn(); } finally { rng = prev; } }
+const rr = (a,b) => a + (b-a) * rand();
+const clamp = (x,a,b) => Math.max(a, Math.min(b, x));
+const smooth = (a,b,x) => { const t = clamp((x-a)/(b-a),0,1); return t*t*(3-2*t); };
+const mix = (a,b,t) => a + (b-a)*t;
+const lerp3 = (a,b,t) => [mix(a[0],b[0],t), mix(a[1],b[1],t), mix(a[2],b[2],t)];
+const hash = (x,y) => { const s = Math.sin(x*127.1 + y*311.7) * 43758.5453; return s - Math.floor(s); };
+function vnoise(x,y){
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x-xi, yf = y-yi;
+  const u = xf*xf*(3-2*xf), v = yf*yf*(3-2*yf);
+  return mix(mix(hash(xi,yi),hash(xi+1,yi),u), mix(hash(xi,yi+1),hash(xi+1,yi+1),u), v);
+}
+
+/* ---------- garden buffers: points (petal flesh) and lines (hairs, streaks) ---------- */
+const A  = {pos:[],col:[],size:[],anc:[],cen:[],t:[],fl:[],ph:[],pl:[],md:[]};
+const LN = {pos:[],col:[],anc:[],cen:[],t:[],fl:[],ph:[],pl:[],md:[]};
+/* every particle belongs to a plant (pl) and a mode (md): 0 garden-only, 1 always, 2 bouquet-only */
+const CUR = {pl:15, md:0};
+function emit(p,c,s,anc,cen,t,fl,ph){
+  A.pos.push(p.x,p.y,p.z); A.col.push(c[0],c[1],c[2]); A.size.push(s);
+  A.anc.push(anc.x,anc.y,anc.z); A.cen.push(cen.x,cen.y,cen.z);
+  A.t.push(t); A.fl.push(fl); A.ph.push(ph); A.pl.push(CUR.pl); A.md.push(CUR.md);
+}
+function emitLine(a,b,ca,cb,anc,cen,t,fa,fb,ph){
+  LN.pos.push(a.x,a.y,a.z,b.x,b.y,b.z);
+  LN.col.push(ca[0],ca[1],ca[2],ca[3], cb[0],cb[1],cb[2],cb[3]);
+  LN.anc.push(anc.x,anc.y,anc.z,anc.x,anc.y,anc.z);
+  LN.cen.push(cen.x,cen.y,cen.z,cen.x,cen.y,cen.z);
+  LN.t.push(t,t); LN.fl.push(fa,fb); LN.ph.push(ph,ph); LN.pl.push(CUR.pl,CUR.pl); LN.md.push(CUR.md,CUR.md);
+}
+
+/* ---------- a curved, optionally wavy blade: petals and leaves ---------- */
+function blade(o){
+  const N = 40, cl = [], tg = [];
+  const p = (o.origin || new V3()).clone();
+  for(let i=0;i<=N;i++){
+    const u = i/N, a = o.a0 + (o.a1-o.a0) * Math.pow(u, o.ex || 1.4);
+    const d = o.rd.clone().multiplyScalar(Math.sin(a)).addScaledVector(UP, Math.cos(a));
+    cl.push(p.clone()); tg.push(d); p.addScaledVector(d, o.L/N);
+  }
+  const B = new V3(-o.rd.z, 0, o.rd.x);
+  const xf = o.xf || (v => v);
+  const surf = (u, v) => {
+    const i = Math.min(N-1, Math.floor(u*N)), f = u*N - i;
+    const P0 = cl[i].clone().lerp(cl[i+1], f);
+    const T = tg[i].clone().lerp(tg[i+1], f).normalize();
+    const Nn = new V3().crossVectors(B, T).normalize();
+    const av = Math.abs(v), W = o.W * o.wfn(u);
+    const pos = P0.clone().addScaledVector(B, v*W).addScaledVector(Nn, o.cup(u)*av*av*W + o.rip(u,v)*av);
+    return {pos, T, Nn};
+  };
+  let made = 0, guard = 0;
+  while(made < o.n && guard++ < o.n*8){
+    const u = rand(), v = rr(-1,1), wu = o.wfn(u);
+    if(rand() > Math.max(wu, 0.06)) continue;
+    const {pos, T, Nn} = surf(u, v);
+    const av = Math.abs(v);
+    const cc = o.color(u, v, av);
+    let size = o.size;
+    if(cc.hair){
+      pos.addScaledVector(B, Math.sign(v)*rr(0,o.hairLen))
+         .addScaledVector(T, rr(-0.5,0.5)*o.hairLen)
+         .addScaledVector(Nn, rr(-0.4,0.4)*o.hairLen);
+      size *= 0.5;
+    }
+    const nW = xf(Nn.clone(), true);
+    const fl = 0.55 + 0.6*Math.abs(nW.dot(LIGHT));
+    emit(xf(pos), [cc.c[0]*fl, cc.c[1]*fl, cc.c[2]*fl], size*rr(0.8,1.2),
+         o.anc, o.cen, o.t + rand()*0.04, u*o.flutAmt, o.ph);
+    made++;
+  }
+  /* spiky white hairs along the rim, drawn as fine lines */
+  const sc = o.spikeCol || [0.92,0.88,1.0];
+  for(let s=0; s<(o.spikes||0); s++){
+    const u = Math.min(1, rr(0.03,1.02)), side = rand() < 0.5 ? -1 : 1;
+    const {pos, T, Nn} = surf(clamp(u,0,1), side*0.985);
+    const len = o.spikeLen * rr(0.35,1) * (0.7 + 0.6*u);
+    const end = pos.clone().addScaledVector(B, side*len)
+                          .addScaledVector(T, rr(-0.4,0.9)*len*0.7)
+                          .addScaledVector(Nn, rr(-0.5,0.5)*len*0.5);
+    emitLine(xf(pos), xf(end), [sc[0],sc[1],sc[2],0.85], [sc[0],sc[1],sc[2],0.15],
+             o.anc, o.cen, o.t + 0.03, u*o.flutAmt, u*o.flutAmt*1.25, o.ph);
+  }
+}
+
+/* ---------- colours (u: base->tip, v: -1..1 across) ---------- */
+function pinkColor(k){
+  return (u,v,av) => {
+    const n1 = vnoise(u*5 + k*3.1, v*3 + k*1.7);
+    let c = lerp3([0.98,0.58,0.76],[1.0,0.72,0.84], n1*0.8);                         // soft pink
+    c = lerp3(c, [1.0,0.86,0.93], smooth(0.5,1,av)*0.7);                              // paler toward the edge
+    const wedge = Math.exp(-Math.pow(v/(0.2+0.25*u),2)) * smooth(1.0,0.15,u);         // magenta stripe down each petal
+    c = lerp3(c, [0.86,0.12,0.45], wedge*0.8);
+    c = lerp3(c, [0.62,0.04,0.3], Math.exp(-Math.pow(v/0.07,2))*smooth(0.85,0.1,u)*0.5);
+    c = lerp3(c, [0.8,0.9,0.35], smooth(0.22,0.0,u)*(1-0.4*av)*0.95);                // green-yellow throat
+    if(hash(Math.floor(u*60)+k, Math.floor(v*30)) > 0.9 && u>0.08 && u<0.6 && av<0.85) c = lerp3(c,[0.45,0.05,0.18],0.85);  // fine speckles
+    const hair = av > 0.92 && rand() < 0.5;
+    c = lerp3(c, [1,0.9,0.95], hair ? 0.9 : smooth(0.88,0.99,av)*0.6);
+    const d = 0.85 + 0.3*smooth(0,0.35,u), j = hair ? 0.85 + 0.3*rand() : 1;
+    return {c:[c[0]*d*j, c[1]*d*j, c[2]*d*j], hair};
+  };
+}
+function whiteColor(k){
+  return (u,v,av) => {
+    const n1 = vnoise(u*4 + k*2.3, v*3 + k);
+    let c = lerp3([0.9,0.87,0.9],[0.97,0.95,0.96], n1);
+    c = lerp3(c, [0.78,0.72,0.84], Math.pow(Math.abs(Math.sin(v*5 + k*1.7)), 6)*0.45*smooth(0.05,0.5,u));   // soft lilac creases
+    c = lerp3(c, [0.92,0.86,0.95], smooth(0.6,1,av)*0.25);
+    c = lerp3(c, [0.72,0.88,0.4], smooth(0.35,0.0,u)*(1-0.5*av)*0.9);                // pale green throat
+    c = lerp3(c, [0.7,0.85,0.5], Math.exp(-Math.pow(v/0.06,2))*smooth(0.7,0.1,u)*0.35);
+    if(hash(Math.floor(u*55)+k, Math.floor(v*28)) > 0.95 && u>0.1 && u<0.55 && av<0.8) c = lerp3(c,[0.6,0.3,0.15],0.7);
+    const hair = av > 0.92 && rand() < 0.5;
+    if(hair) c = [0.95,0.93,0.97];
+    const d = 0.9 + 0.12*smooth(0,0.35,u);
+    return {c:[c[0]*d, c[1]*d, c[2]*d], hair};
+  };
+}
+function wiltColor(k){
+  return (u,v,av) => {
+    let c = lerp3([0.97,0.82,0.24],[0.9,0.5,0.1], smooth(0.2,1,av)*0.7 + vnoise(u*4+k,v*3)*0.25);
+    const vein = Math.pow(Math.abs(Math.sin(v*16 + k + u*2)), 14);
+    c = lerp3(c, [0.55,0.3,0.05], vein*0.5);
+    c = lerp3(c, [0.85,0.92,0.25], smooth(0.35,0.0,u)*0.6);
+    if(hash(Math.floor(u*55)+k, Math.floor(v*28)) > 0.95) c = lerp3(c,[0.5,0.2,0.05],0.8);
+    const hair = av > 0.9 && rand() < 0.5;
+    if(hair) c = lerp3(c, [1,0.84,0.5], 0.9);
+    const d = 0.75 + 0.35*smooth(0,0.4,u);
+    return {c:[c[0]*d,c[1]*d,c[2]*d], hair};
+  };
+}
+const petalW = u => Math.max(0.08*(1-u), Math.pow(Math.sin(Math.PI*Math.pow(u,0.7)), 0.8));
+const leafW  = u => Math.max(0.06*(1-u), Math.pow(Math.sin(Math.PI*Math.pow(u,0.6)), 0.9));
+function leafColor(u,v,av){
+  const n = vnoise(u*8, v*4);
+  let c = lerp3([0.09,0.38,0.1],[0.3,0.6,0.22], n);
+  c = lerp3(c, [0.5,0.75,0.35], Math.exp(-Math.pow(v/0.08,2))*0.6);
+  c = lerp3(c, [0.55,0.72,0.6], smooth(0.9,1,av)*0.5);
+  return {c, hair:false};
+}
+
+/* ---------- stamens + pistil ---------- */
+function filament(o, xf, th, Ls, pistil){
+  const rd = new V3(Math.cos(th),0,Math.sin(th));
+  const curve = s => {
+    const r = Ls*(pistil?0.42:0.8)*Math.pow(s, pistil?1.6:1.1);
+    const y = Ls*(pistil ? 0.62*s - 0.12*s*s : 0.55*(s - 0.72*s*s));
+    return rd.clone().multiplyScalar(r).addScaledVector(UP, y);
+  };
+  const tt = o.t0 + 0.14;
+  const n = Math.floor(240*QUAL);
+  for(let i=0;i<n;i++){
+    const s = rand(), p = curve(s);
+    p.add(new V3(rr(-1,1),rr(-1,1),rr(-1,1)).multiplyScalar(0.007*o.size));
+    const g = rr(0.85,1.15);
+    emit(xf(p), [0.72*g,0.85*g,0.35*g], 0.012*GS, o.H, o.H, tt, 0, o.ph);
+  }
+  const e = curve(1), dir = e.clone().sub(curve(0.96)).normalize();
+  const pe = dir.clone().cross(new V3(0.3,1,0.2)).normalize(), pe2 = dir.clone().cross(pe);
+  const m = Math.floor((pistil?130:220)*QUAL);
+  for(let i=0;i<m;i++){
+    const a = rand()*6.283, rad = Math.sqrt(rand())*(pistil?0.034:0.028)*Ls, along = rr(-0.5,0.5)*(pistil?0.08:0.17)*Ls;
+    const p = e.clone().addScaledVector(dir, 0.05*Ls + along).addScaledVector(pe, Math.cos(a)*rad).addScaledVector(pe2, Math.sin(a)*rad);
+    const g = rr(0.7,1.1);
+    const c = pistil ? [0.78*g,0.92*g,0.3*g] : [0.78*g,0.3*g,0.1*g];
+    emit(xf(p), c, 0.014*GS, o.H, o.H, tt, 0, o.ph);
+  }
+}
+
+/* ---------- a whole lily head (fresh or wilted) ---------- */
+function makeLily(o){
+  const wilt = !!o.wilt;
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, o.axis.clone().normalize());
+  const xf = (v, dir) => { v.applyQuaternion(q); if(!dir) v.add(o.H); return v; };
+  const cnt = Math.floor(1800*QUAL*o.size*o.size*(wilt?0.8:1));
+  for(let k=0;k<6;k++){
+    const inner = k%2===0, th = o.roll + k*Math.PI/3;
+    const L = o.size*(inner?1:0.94)*rr(0.95,1.05), rf = rr(6,10), ph0 = rand()*6.28;
+    blade({
+      rd:new V3(Math.cos(th),0,Math.sin(th)), L, W:L*(inner?0.3:0.24)*(wilt?0.9:1),
+      a0:wilt ? rr(0.2,0.4) : rr(0.5,0.7), a1:wilt ? rr(1.1,1.5) : rr(1.95,2.3), ex:1.4, wfn:petalW,
+      n:Math.floor(cnt*(inner?1:0.85)), size:0.038*GS,
+      cup:u => 0.55*(1-1.8*u),
+      rip:(u,v) => Math.sin(u*rf + ph0 + v*1.5)*(wilt?0.1:0.045)*L*smooth(0.2,1,u),
+      color:wilt ? wiltColor(k) : (o.kind === 'white' ? whiteColor(k) : pinkColor(k)), hairLen:0.05*L, flutAmt:1,
+      spikes:Math.floor(190*QUAL*o.size*(wilt?1.3:1)), spikeLen:(wilt?0.17:0.13)*L,
+      spikeCol:wilt ? [1,0.82,0.42] : (o.kind === 'white' ? [1,1,1] : [1,0.86,0.93]),
+      anc:o.H, cen:o.H, t:o.t0 + k*0.02, ph:o.ph, xf
+    });
+  }
+  const ns = wilt ? 3 : 6;
+  for(let s=0;s<ns;s++) filament(o, xf, o.roll + s*Math.PI*2/ns + 0.5 + rr(-0.12,0.12), o.size*rr(0.85,1.0), false);
+  filament(o, xf, o.roll + rr(0,6.28), o.size*1.05, true);
+}
+
+/* ---------- bud ---------- */
+function makeBud(o){
+  const ax = o.axis.clone().normalize();
+  const e1 = ax.clone().cross(new V3(0.3,0.2,1)).normalize(), e2 = ax.clone().cross(e1);
+  const R = 0.26*o.size, Lb = o.size*1.5, n = Math.floor(3200*QUAL);
+  for(let i=0;i<n;i++){
+    const u = rand(), phi = rand()*6.283;
+    const r = R*Math.pow(Math.sin(Math.PI*Math.pow(u,0.85)),0.75)*(1+0.12*Math.cos(3*phi));
+    const rad = e1.clone().multiplyScalar(Math.cos(phi)).addScaledVector(e2, Math.sin(phi));
+    const p = o.H.clone().addScaledVector(ax, u*Lb).addScaledVector(rad, r);
+    let c = lerp3([0.55,0.72,0.28],[0.8,0.88,0.5], vnoise(u*6,phi*2));
+    c = lerp3(c, [0.95,0.7,0.8], smooth(0.75,1,u)*0.55);
+    if(Math.abs(Math.cos(1.5*phi)) > 0.97) c = lerp3(c,[0.85,0.92,0.4],0.5);
+    const fl = 0.55 + 0.6*Math.abs(rad.dot(LIGHT));
+    emit(p, [c[0]*fl,c[1]*fl,c[2]*fl], 0.024*GS*rr(0.8,1.2), o.H, o.H, o.t0 + rand()*0.05, 0, o.ph);
+  }
+}
+
+/* ---------- plant = stem + leaves + head ---------- */
+let nPlants = 1;
+function makePlant(d, idx){
+  CUR.pl = idx; CUR.md = 0;
+  const H = d.H;
+  const base = new V3(H.x*0.18 + rr(-0.4,0.4), -3.8, rr(-0.6,0.6));
+  const axis = (d.axis || new V3(H.x*0.07 + rr(-0.2,0.2), rr(0.25,0.6), 1)).clone().normalize();
+  const dist = H.distanceTo(base);
+  const P1 = base.clone().add(new V3((H.x-base.x)*0.45, dist*0.35, 0));
+  const P2 = H.clone().addScaledVector(axis, -dist*0.35);
+  const bez = t => {
+    const a = (1-t)**3, b = 3*(1-t)**2*t, c = 3*(1-t)*t*t, e = t**3;
+    return new V3(base.x*a+P1.x*b+P2.x*c+H.x*e, base.y*a+P1.y*b+P2.y*c+H.y*e, base.z*a+P1.z*b+P2.z*c+H.z*e);
+  };
+  const ph = idx*1.7, tOff = (idx/nPlants)*0.3;
+  const nS = Math.floor(2000*QUAL*dist/4);
+  for(let i=0;i<nS;i++){
+    const t = rand(), P = bez(t);
+    const T = bez(Math.min(1,t+0.01)).sub(bez(Math.max(0,t-0.01))).normalize();
+    const n1 = T.clone().cross(new V3(0,0,1)).normalize(), n2 = T.clone().cross(n1);
+    const a = rand()*6.283, nrm = n1.clone().multiplyScalar(Math.cos(a)).addScaledVector(n2, Math.sin(a));
+    const r = 0.034*GS*(1-0.35*t)*rr(0.85,1);
+    const g = lerp3([0.08,0.36,0.1],[0.2,0.5,0.16], t*0.6 + rand()*0.2);
+    const fl = 0.55 + 0.6*Math.abs(nrm.dot(LIGHT));
+    emit(P.clone().addScaledVector(nrm, r), [g[0]*fl,g[1]*fl,g[2]*fl], 0.024*GS, P, P, t*0.35 + tOff, 0, ph);
+  }
+  for(let j=0;j<d.leaves;j++){
+    const t = rr(0.1,0.75), P = bez(t), az = rand()*6.283;
+    const L = rr(1.3,2.3)*(1.1 - t*0.4);
+    blade({
+      origin:P, rd:new V3(Math.cos(az),0,Math.sin(az)), L, W:L*0.12,
+      a0:rr(0.5,0.9), a1:rr(1.3,1.9), ex:1.3, wfn:leafW, n:Math.floor(1000*QUAL*L*L), size:0.03*GS,
+      cup:() => 0.35, rip:(u,v) => Math.sin(u*9 + j)*0.012*u, color:leafColor, hairLen:0, flutAmt:0.7,
+      anc:P, cen:P, t:t*0.35 + tOff + 0.03, ph:ph + j*0.3
+    });
+  }
+  CUR.md = 1;
+  const o = {H, axis, size:d.size, roll:d.roll != null ? d.roll : rr(0,6.28), t0:0.4 + tOff, ph, wilt:d.wilt, kind:d.kind};
+  d.bud ? makeBud(o) : makeLily(o);
+  if(!d.wilt) withB(() => makeBouquetParts(d, idx, axis));
+}
+
+/* ---------- the bouquet: where each flower ends up, and its straight stem + leaves ---------- */
+const SLOTS_L = [[0,5.3,1.1],[-2.3,6.4,0.5],[2.3,6.4,0.5],[-2.7,3.9,0.5],[2.7,3.9,0.5],[0,7.9,0.1],[-4.4,5.4,-0.3],[4.4,5.4,-0.3],[0,3.2,0.9]];
+const SLOTS_B = [[-1.4,9.3,-0.6],[1.5,9.0,-0.6],[3.8,7.4,-0.5]];
+function planBouquet(plants){
+  const lil = plants.filter(p => !p.wilt && !p.bud), buds = plants.filter(p => p.bud);
+  const center = lil.reduce((a,b) => a.size >= b.size ? a : b);
+  const rest = lil.filter(p => p !== center).sort((a,b) => a.H.x - b.H.x);
+  const slotsRest = SLOTS_L.slice(1).sort((a,b) => a[0]-b[0] || a[1]-b[1]);
+  const sl = a => new V3(a[0]*0.82, a[1]*0.82, a[2]);      // tighter, fuller bouquet
+  center.slot = sl(SLOTS_L[0]);
+  rest.forEach((p,i) => p.slot = sl(slotsRest[i]));
+  buds.sort((a,b) => a.H.x - b.H.x).forEach((p,i) => p.slot = sl(SLOTS_B[i]));
+  const order = [center, ...rest.slice().sort((a,b) => a.slot.distanceTo(center.slot) - b.slot.distanceTo(center.slot)), ...buds];
+  order.forEach((p,i) => {
+    p.tg = T_G0 + i*GAP;
+    const ang = i*2.4;
+    p.Qi = Q.clone().add(new V3(Math.cos(ang)*0.16, 0, Math.sin(ang)*0.16));
+    p.headB = Q.clone().add(p.slot);
+    p.Pb = p.headB;
+    p.sb = p.bud ? 1.0 : 0.95; p.ss = p.bud ? 1.0 : 0.9;
+    const out = p.slot.clone().normalize();
+    p.dFace = p.bud ? out.multiplyScalar(0.85).add(new V3(0,0.2,0.1)).normalize()
+                    : out.multiplyScalar(0.7).add(new V3(0,0.1,1).multiplyScalar(0.55)).normalize();
+  });
+  plants.forEach(p => { if(p.sepDelay == null) p.sepDelay = 0; });
+}
+function makeBouquetParts(d, idx, axis){
+  const s = d.sb, headB = d.headB, Qi = d.Qi, dF = d.dFace;
+  const qa = new THREE.Quaternion().setFromUnitVectors(axis, dF);
+  const qr = new THREE.Quaternion().setFromAxisAngle(dF, rr(-0.8,0.8)*Math.PI);
+  d.qb = qr.multiply(qa);
+  d.qs = new THREE.Quaternion().setFromEuler(new THREE.Euler(rr(-0.35,0.35), rr(-0.5,0.5), rr(-0.4,0.4))).multiply(d.qb.clone());
+  d.Ps = new V3(d.H.x*1.25, d.H.y + 1.0, d.H.z + 0.8);
+  d.sepDelay = rr(0,0.7);
+  const qInv = d.qb.clone().invert();
+  const toL = P => d.H.clone().add(P.clone().sub(headB).multiplyScalar(1/s).applyQuaternion(qInv));
+  const xf = (v, isDir) => isDir ? v.clone().applyQuaternion(qInv) : toL(v);
+  const len = headB.distanceTo(Qi);
+  const B1 = Qi.clone().add(new V3(0, len*0.4, 0)), B2 = headB.clone().addScaledVector(dF, -len*0.3);
+  const bez = t => {
+    const a = (1-t)**3, b = 3*(1-t)**2*t, c = 3*(1-t)*t*t, e = t**3;
+    return new V3(Qi.x*a+B1.x*b+B2.x*c+headB.x*e, Qi.y*a+B1.y*b+B2.y*c+headB.y*e, Qi.z*a+B1.z*b+B2.z*c+headB.z*e);
+  };
+  CUR.pl = idx; CUR.md = 2;
+  const ph = idx*1.7;
+  const nS = Math.floor(1800*QUAL*len/8);
+  for(let i=0;i<nS;i++){
+    const t = rand(), Pw = bez(t);
+    const T = bez(Math.min(1,t+0.01)).sub(bez(Math.max(0,t-0.01))).normalize();
+    const n1 = T.clone().cross(new V3(0,0,1)).normalize(), n2 = T.clone().cross(n1);
+    const a = rand()*6.283, nrm = n1.clone().multiplyScalar(Math.cos(a)).addScaledVector(n2, Math.sin(a));
+    const r = 0.034*GS*s*(1-0.25*t)*rr(0.85,1);
+    const g = lerp3([0.08,0.36,0.1],[0.2,0.5,0.16], t*0.6 + rand()*0.2);
+    const fl = 0.55 + 0.6*Math.abs(nrm.dot(LIGHT));
+    const anc = toL(Pw);
+    emit(toL(Pw.clone().addScaledVector(nrm, r)), [g[0]*fl,g[1]*fl,g[2]*fl], 0.024*GS, anc, anc, 0, 0, ph);
+  }
+  const outAng = Math.atan2(d.slot.z, d.slot.x);
+  for(let j=0;j<2;j++){                                          // leaves on the stem
+    const t = rr(0.3,0.62), Pw = bez(t), az = outAng + rr(-1.1,1.1) + (j ? 0.6 : -0.6), L = rr(1.4,2.2), anc = toL(Pw);
+    blade({
+      origin:Pw, rd:new V3(Math.cos(az),0,Math.sin(az)), L, W:L*0.11,
+      a0:rr(0.5,0.9), a1:rr(1.2,1.7), ex:1.3, wfn:leafW, n:Math.floor(350*QUAL*L*L), size:0.03*GS,
+      cup:() => 0.35, rip:(u,v) => Math.sin(u*9 + j)*0.012*u, color:leafColor, hairLen:0, flutAmt:0.5,
+      anc, cen:anc, t:0, ph:ph + j*0.3, xf
+    });
+  }
+  if(!d.bud){                                                    // big leaf behind the head, like a florist's greenery
+    const t = rr(0.5,0.7), Pw = bez(t), L = rr(2.8,4.0), anc = toL(Pw);
+    blade({
+      origin:Pw, rd:new V3(d.slot.x*0.5 + rr(-0.6,0.6), 0, -1).normalize(), L, W:L*0.13,
+      a0:rr(0.7,1.0), a1:rr(1.5,1.9), ex:1.3, wfn:leafW, n:Math.floor(300*QUAL*L*L), size:0.03*GS,
+      cup:() => 0.3, rip:(u,v) => Math.sin(u*7)*0.015*u, color:leafColor, hairLen:0, flutAmt:0.4,
+      anc, cen:anc, t:0, ph:ph + 0.7, xf
+    });
+  }
+}
+
+/* ---------- pink ribbon bow tied around the stems ---------- */
+function makeBow(){
+  withB(() => {
+    CUR.pl = 15; CUR.md = 1;
+    const C = new V3(0, Q.y + 1.15, 0.25);
+    const col = t => lerp3([0.93,0.32,0.6],[1.0,0.72,0.86], clamp(t,0,1));
+    const sz = 0.03*GS;
+    const put = (p, c) => emit(p, c, sz*rr(0.8,1.2), C, C, BOW_AT + rand()*0.04, 0, 0);
+    for(let i=0;i<Math.floor(900*Math.max(QUAL,0.85));i++){                      // band around the bundle
+      const a = rand()*6.283, y = rr(-0.22,0.22);
+      put(new V3(C.x + Math.cos(a)*0.55, C.y + y, C.z - 0.1 + Math.sin(a)*0.5), col(0.15 + 0.4*rand()));
+    }
+    for(const side of [-1,1]){                                    // two loops
+      const rot = side*0.38, cr = Math.cos(rot), sr = Math.sin(rot);
+      const Lc = new V3(C.x + side*1.05, C.y + 0.28, C.z + 0.35);
+      for(let i=0;i<Math.floor(1300*Math.max(QUAL,0.85));i++){
+        const a = rand()*6.283, f = rr(0.6,1);
+        const x = Math.cos(a)*1.0*f, y = Math.sin(a)*0.62*f;
+        put(new V3(Lc.x + x*cr - y*sr, Lc.y + x*sr + y*cr, Lc.z + 0.12*(1-f)), col(0.1 + 0.8*(f-0.6)/0.4*rand()));
+      }
+      for(let i=0;i<Math.floor(650*Math.max(QUAL,0.85));i++){                    // tail
+        const tau = rand(), v = rr(-1,1), w = 0.22*(1 - 0.25*tau);
+        if(tau > 0.86 && Math.abs(v) < (tau - 0.86)*8) continue;
+        const cx = side*(0.18 + 0.85*Math.pow(tau,1.3)), cy = -0.18 - 1.75*tau;
+        put(new V3(C.x + cx + v*w, C.y + cy, C.z + 0.4 + 0.1*tau), col(0.25 + 0.4*Math.abs(v)));
+      }
+    }
+    for(let i=0;i<Math.floor(500*Math.max(QUAL,0.85));i++){                      // knot
+      const u = new V3(rr(-1,1), rr(-1,1), rr(-1,1)).normalize();
+      put(new V3(C.x + u.x*0.3, C.y + 0.05 + u.y*0.26, C.z + 0.5 + u.z*0.24), col(0.05 + 0.2*rand()));
+    }
+  });
+}
+
+/* grown in this order: centre first, buds and wilted ones last */
+const plants = [
+  {H:new V3(-0.4, 0.2, 0.9),  size:1.8,  leaves:6},
+  {H:new V3( 1.5, 2.6, 0.2),  size:1.7,  leaves:5},
+  {H:new V3(-1.4, 3.4,-0.3),  size:1.45, leaves:5},
+  {H:new V3( 3.0, 0.2, 0.5),  size:1.6,  leaves:5},
+  {H:new V3(-3.4,-0.4, 0.5),  size:1.5,  leaves:5},
+  {H:new V3(-4.0, 2.3, 0.0),  size:1.5,  leaves:4},
+  {H:new V3(-1.6,-2.4, 1.1),  size:1.3,  leaves:3},
+  {H:new V3( 1.8,-2.2, 1.0),  size:1.35, leaves:3},
+  {H:new V3( 4.2, 3.0,-0.2),  size:1.35, leaves:4},
+  {H:new V3( 4.4,-1.9, 0.7),  size:1.0, wilt:true, axis:new V3(0.3,-0.5,1), leaves:3},
+  {H:new V3(-4.3,-2.2, 0.8),  size:0.85, wilt:true, axis:new V3(-0.3,-0.5,1), leaves:2},
+  {H:new V3(-4.9, 0.7, 0.0),  size:0.9, bud:true, axis:new V3(-0.3,1,0.1), leaves:3},
+  {H:new V3( 0.3, 4.8,-0.4),  size:0.95, bud:true, axis:new V3(0.2,1,0.1), leaves:3},
+  {H:new V3( 3.3, 4.4,-0.5),  size:0.8, bud:true, axis:new V3(0.4,1,0.1), leaves:2}
+];
+const kinds = ['pink','pink','pink','white','pink','white','pink','white','pink'];
+plants.forEach((p,i) => { if(!p.wilt && !p.bud) p.kind = kinds[i]; });
+nPlants = plants.length;
+planBouquet(plants);
+
+/* grey scan-line streaks drifting between the flower heads, like in the reference */
+function makeStreaks(){
+  CUR.pl = 15; CUR.md = 0;
+  const heads = plants.filter(p => !p.bud).map(p => p.H);
+  const n = Math.floor(520*QUAL);
+  for(let i=0;i<n;i++){
+    const a = heads[Math.floor(rand()*heads.length)], b = heads[Math.floor(rand()*heads.length)];
+    if(a.distanceTo(b) > 5.2 || a === b) { i--; continue; }
+    const m = a.clone().lerp(b, rand());
+    const y = Math.round((m.y + rr(-1.0,1.0))/0.05)*0.05, len = rr(0.7,2.8), z = m.z - rr(0.2,0.9);
+    const mid = new V3(m.x, y, z), g = rr(0.45,0.7);
+    emitLine(new V3(m.x - len/2, y, z), new V3(m.x + len/2, y, z),
+      [g,g*0.95,g*1.1,rr(0.04,0.18)], [g,g*0.95,g*1.1,rr(0.04,0.18)], mid, mid, 0.85 + rand()*0.1, 0, 0, rand()*6);
+  }
+}
+
+/* ---------- the fireworks curtain (screen-space: x,y in half-screen units) ---------- */
+function buildFireworks(){
+  const F = {pos:[],vel:[],birth:[],life:[],col:[],size:[],kind:[],shells:[]};
+  const pal = [[1,0.78,0.35],[1,0.45,0.7],[1,0.92,0.72],[0.9,0.5,1],[1,0.6,0.3]];
+  const put = (p,v,b,l,c,s,k) => { F.pos.push(p[0],p[1],p[2]); F.vel.push(v[0],v[1],v[2]); F.birth.push(b); F.life.push(l); F.col.push(c[0],c[1],c[2]); F.size.push(s); F.kind.push(k); };
+  for(let s=0;s<28;s++){
+    const o = [rr(-1.1,1.1), rr(0.45,1.0), rr(-1.5,1.5)], b = rr(0.2,3.2), c = pal[Math.floor(rand()*pal.length)];
+    F.shells.push([b/0.7, o[0]]);
+    const n = Math.floor(380*QUAL);
+    for(let i=0;i<n;i++){
+      const th = rand()*6.283, ph = Math.acos(rr(-1,1)), sp = rr(0.15,0.62)*(0.4+rand());
+      const g = rr(0.75,1.15);
+      put(o, [Math.sin(ph)*Math.cos(th)*sp, Math.sin(ph)*Math.sin(th)*sp*0.85, Math.cos(ph)*sp*0.3], b, rr(2.8,5), [c[0]*g,c[1]*g,c[2]*g], rr(0.05,0.1), 0);
+    }
+  }
+  const ST = Math.floor(110*Math.max(QUAL,0.7));
+  for(let s=0;s<ST;s++){
+    const x = -1.15 + 2.3*(s + rand()*0.6)/ST, z = rr(-1.5,1.5), b = rr(0,3.0), sp = rr(0.5,0.95), c = pal[Math.floor(rand()*pal.length)];
+    for(let j=0;j<40;j++){
+      const g = rr(0.7,1.1);
+      put([x+rr(-0.004,0.004), 1.2, z], [rr(-0.01,0.01), -sp, 0], b + j*0.05, rr(3,4.5), [c[0]*g,c[1]*g,c[2]*g], rr(0.035,0.06), 1);
+    }
+  }
+  for(let s=0;s<16;s++){                                   // finale when the bow ties on
+    const o = [rr(-1.0,1.0), rr(0.2,0.9), rr(-1.5,1.5)], b = T_BOW*0.7 + rr(0,2.2), c = pal[Math.floor(rand()*pal.length)];
+    F.shells.push([b/0.7, o[0]]);
+    const n = Math.floor(380*QUAL);
+    for(let i=0;i<n;i++){
+      const th = rand()*6.283, ph = Math.acos(rr(-1,1)), sp = rr(0.15,0.62)*(0.4+rand());
+      const g = rr(0.75,1.15);
+      put(o, [Math.sin(ph)*Math.cos(th)*sp, Math.sin(ph)*Math.sin(th)*sp*0.85, Math.cos(ph)*sp*0.3], b, rr(2.8,5), [c[0]*g,c[1]*g,c[2]*g], rr(0.05,0.1), 0);
+    }
+  }
+  return F;
+}
+
+/* shared vertex transform: bloom-in, fixed-breeze sway, petal flutter */
+const GARDEN_GLSL = `
+uniform float uTime, uBloom, uWind; uniform vec2 uSway;
+uniform vec3 uPos[16]; uniform vec4 uQua[16]; uniform float uScl[16]; uniform vec3 uPiv[16]; uniform float uShow[16];
+float gSc = 1.0;
+vec3 qrot(vec4 q, vec3 v){ return v + 2.0*cross(q.xyz, cross(q.xyz, v) + q.w*v); }
+vec3 garden(vec3 p0, vec3 cen, vec3 anc, float aT, float aFlut, float aPh, float aPl, float md, out float g, out float vis){
+  int pl = int(aPl + 0.5);
+  g = clamp((uBloom - aT)/0.30, 0.0, 1.0);
+  g = g*g*(3.0 - 2.0*g);
+  vec3 p = cen + (p0 - cen) * g;
+  vec3 pos = uPos[pl]; vec4 qu = uQua[pl]; vec3 pv = uPiv[pl]; float sh = uShow[pl];
+  gSc = uScl[pl];
+  p = pos + qrot(qu, gSc*(p - pv));
+  vec3 a = pos + qrot(qu, gSc*(anc - pv));
+  vis = md < 0.5 ? 1.0 - sh : (md > 1.5 ? sh : 1.0);
+  float h = clamp((a.y + 3.8)/8.4, 0.0, 1.3);
+  float h2 = h*h;
+  vec2 sw = uSway * 1.5 * (0.85 + 0.3*sin(aPh*3.0));
+  p.xz += sw * h2;
+  p.y  -= length(sw) * h2 * 0.25;
+  p.xz += 0.07*h2*uWind*vec2(sin(uTime*1.1 + aPh*2.0), cos(uTime*0.9 + aPh*3.0));
+  p.y  += aFlut * sin(uTime*2.1 + aPh*5.0 + aFlut*4.0) * 0.07 * (0.4 + uWind);
+  p.xz += aFlut * vec2(sin(uTime*1.7 + aPh*2.0 + aFlut*3.0), cos(uTime*1.3 + aPh)) * 0.03 * (0.4 + uWind);
+  return p;
+}`;
+
+/* ---------- sound effects: all synthesized with Web Audio, no audio files ---------- */
+const SFX = (() => {
+  let ctx = null, master = null, noiseBuf = null, muted = false;
+  const NOTES = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];           // C major pentatonic
+  function init(){
+    if(ctx) return;
+    try{
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC();
+      master = ctx.createGain(); master.gain.value = muted ? 0 : 0.7;
+      const comp = ctx.createDynamicsCompressor();
+      master.connect(comp); comp.connect(ctx.destination);
+      noiseBuf = ctx.createBuffer(1, ctx.sampleRate*2, ctx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for(let i=0;i<d.length;i++) d[i] = Math.random()*2 - 1;
+    }catch(e){ ctx = null; }
+  }
+  function resume(){ if(ctx && ctx.state === "suspended") ctx.resume().catch(() => {}); }
+  function setMuted(m){ muted = m; if(master) master.gain.setTargetAtTime(m ? 0 : 0.7, ctx.currentTime, 0.05); }
+  function out(x){
+    if(ctx.createStereoPanner){ const p = ctx.createStereoPanner(); p.pan.value = clamp(x || 0, -1, 1); p.connect(master); return p; }
+    return master;
+  }
+  function tone(freq, t0, o){
+    o = o || {};
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = o.type || "sine";
+    osc.frequency.setValueAtTime(freq, t0);
+    if(o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t0 + (o.d || 0.5));
+    const a = o.a || 0.01, d = o.d || 0.5, peak = o.gain || 0.15;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(peak, t0 + a);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + d);
+    osc.connect(g); g.connect(o.dest || master);
+    osc.start(t0); osc.stop(t0 + a + d + 0.05);
+  }
+  function noise(t0, o){
+    o = o || {};
+    const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    src.buffer = noiseBuf; src.loop = true;
+    f.type = o.type || "bandpass"; f.Q.value = o.q || 1;
+    f.frequency.setValueAtTime(o.f0 || 1000, t0);
+    if(o.f1) f.frequency.exponentialRampToValueAtTime(o.f1, t0 + (o.dur || 0.4));
+    const a = o.a || 0.01, dur = o.dur || 0.4, peak = o.gain || 0.15;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(peak, t0 + a);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + dur);
+    src.connect(f); f.connect(g); g.connect(o.dest || master);
+    src.start(t0, Math.random()*1.5); src.stop(t0 + a + dur + 0.05);
+  }
+  function bell(freq, t0, gain, dest){
+    tone(freq, t0, {a:0.005, d:1.6, gain, dest});
+    tone(freq*2.01, t0, {a:0.005, d:0.9, gain:gain*0.45, dest});
+    tone(freq*3.97, t0, {a:0.005, d:0.4, gain:gain*0.2, dest});
+  }
+  function sparkle(t0, gain, dest){
+    for(let i=0;i<5;i++) tone(rr(2200,4600), t0 + i*rr(0.04,0.09), {a:0.003, d:rr(0.15,0.3), gain, dest});
+  }
+  function play(e){
+    if(!ctx || muted) return;
+    const t = ctx.currentTime + 0.02;
+    try{
+      switch(e.name){
+        case "ignite":
+          noise(t, {f0:300, f1:3200, q:0.8, dur:1.1, a:0.2, gain:0.2});
+          tone(220, t, {to:880, a:0.3, d:0.9, gain:0.07, type:"triangle"});
+          break;
+        case "boom": {
+          const d = out(e.arg);
+          tone(130, t, {to:42, a:0.005, d:0.55, gain:0.3, dest:d});
+          noise(t, {type:"lowpass", f0:500, q:0.7, dur:0.4, a:0.005, gain:0.16, dest:d});
+          const n = 5 + Math.floor(Math.random()*5);
+          for(let i=0;i<n;i++) noise(t + rr(0.15,1.4), {type:"highpass", f0:3500, q:0.7, dur:0.03, a:0.002, gain:rr(0.03,0.07), dest:d});
+          break;
+        }
+        case "bloom": {
+          const n = NOTES[e.arg % NOTES.length] * (e.arg >= NOTES.length ? 2 : 1);
+          bell(n, t, 0.09); sparkle(t + 0.05, 0.02);
+          break;
+        }
+        case "whoosh":
+          noise(t, {f0:350, f1:2600, q:0.6, dur:1.6, a:0.5, gain:0.18});
+          break;
+        case "fall":
+          tone(520, t, {to:140, a:0.02, d:1.2, gain:0.05, type:"triangle"});
+          break;
+        case "swoosh":
+          noise(t, {f0:500, f1:2200, q:1.2, dur:0.7, a:0.15, gain:0.08});
+          break;
+        case "land": {
+          const n = NOTES[e.arg % NOTES.length] * (e.arg >= NOTES.length ? 2 : 1);
+          tone(n/2, t, {type:"triangle", a:0.005, d:0.5, gain:0.16});
+          bell(n, t, 0.07); sparkle(t + 0.03, 0.015);
+          break;
+        }
+        case "bow":
+          [0,2,4,5,6,7].forEach((k,i) => bell(NOTES[k % NOTES.length]*(k>=6?2:1), t + i*0.1, 0.1));
+          sparkle(t + 0.5, 0.03); sparkle(t + 0.8, 0.025);
+          break;
+      }
+    }catch(err){}
+  }
+  return {init, resume, setMuted, play};
+})();
+
+/* ---------- boot (deferred so the start page paints first) ---------- */
+const title = document.getElementById("title"), hint = document.getElementById("hint");
+const goBtn = document.getElementById("go"), startEl = document.getElementById("start"), bar = document.getElementById("bar");
+
+function boot(){
+  let renderer;
+  try{
+    renderer = new THREE.WebGLRenderer({canvas:document.getElementById("c"), antialias:false, alpha:true});
+  }catch(e){
+    goBtn.style.display = "none";
+    document.getElementById("err").style.display = "flex"; return;
+  }
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 0);
+  plants.forEach(makePlant);
+  makeStreaks();
+  makeBow();
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 120);
+  scene.add(camera);
+  const pivot = new THREE.Group(); scene.add(pivot);
+  const add = (g, name, arr, n) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(arr), n));
+
+  /* per-plant pose (garden -> scatter -> bouquet), updated every frame; slot 15 = things that never move */
+  const uPos = Array.from({length:16}, () => new THREE.Vector3());
+  const uQua = Array.from({length:16}, () => new THREE.Vector4(0,0,0,1));
+  const uPiv = Array.from({length:16}, () => new THREE.Vector3());
+  const uScl = new Array(16).fill(1), uShow = new Array(16).fill(0);
+  plants.forEach((d,i) => { uPiv[i].copy(d.H); uPos[i].copy(d.H); });
+  const uniforms = {
+    uTime:{value:0}, uBloom:{value:0}, uScale:{value:600}, uSway:{value:new THREE.Vector2()}, uWind:{value:1},
+    uPos:{value:uPos}, uQua:{value:uQua}, uPiv:{value:uPiv}, uScl:{value:uScl}, uShow:{value:uShow}
+  };
+
+  /* petal flesh: points */
+  const geo = new THREE.BufferGeometry();
+  add(geo,"position",A.pos,3); add(geo,"aColor",A.col,3); add(geo,"aSize",A.size,1);
+  add(geo,"aAnchor",A.anc,3); add(geo,"aCenter",A.cen,3); add(geo,"aT",A.t,1); add(geo,"aFlut",A.fl,1); add(geo,"aPh",A.ph,1); add(geo,"aPl",A.pl,1); add(geo,"aMd",A.md,1);
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: GARDEN_GLSL + `
+      attribute vec3 aColor; attribute float aSize; attribute vec3 aAnchor; attribute vec3 aCenter;
+      attribute float aT; attribute float aFlut; attribute float aPh; attribute float aPl; attribute float aMd;
+      uniform float uScale;
+      varying vec3 vCol;
+      void main(){
+        float g, vis; vec3 p = garden(position, aCenter, aAnchor, aT, aFlut, aPh, aPl, aMd, g, vis);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = max(aSize * g * vis * gSc * uScale / -mv.z, 0.0);
+        if(g < 0.01 || vis < 0.01 || gSc < 0.01){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; }
+        vCol = aColor;
+      }`,
+    fragmentShader:`
+      varying vec3 vCol;
+      void main(){
+        vec2 d = gl_PointCoord - 0.5; float r = dot(d,d);
+        if(r > 0.25) discard;
+        gl_FragColor = vec4(vCol * (1.0 - r*1.2), 1.0);
+      }`
+  });
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  points.position.set(0, -0.7, 0);
+  pivot.add(points);
+
+  /* hairs + streaks: fine lines */
+  const lgeo = new THREE.BufferGeometry();
+  add(lgeo,"position",LN.pos,3); add(lgeo,"aColor",LN.col,4);
+  add(lgeo,"aAnchor",LN.anc,3); add(lgeo,"aCenter",LN.cen,3); add(lgeo,"aT",LN.t,1); add(lgeo,"aFlut",LN.fl,1); add(lgeo,"aPh",LN.ph,1); add(lgeo,"aPl",LN.pl,1); add(lgeo,"aMd",LN.md,1);
+  const lmat = new THREE.ShaderMaterial({
+    uniforms, transparent:true, depthWrite:false,
+    vertexShader: GARDEN_GLSL + `
+      attribute vec4 aColor; attribute vec3 aAnchor; attribute vec3 aCenter;
+      attribute float aT; attribute float aFlut; attribute float aPh; attribute float aPl; attribute float aMd;
+      varying vec4 vC;
+      void main(){
+        float g, vis; vec3 p = garden(position, aCenter, aAnchor, aT, aFlut, aPh, aPl, aMd, g, vis);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        vC = vec4(aColor.rgb, aColor.a * g * vis);
+      }`,
+    fragmentShader:`varying vec4 vC; void main(){ gl_FragColor = vC; }`
+  });
+  const lines = new THREE.LineSegments(lgeo, lmat);
+  lines.frustumCulled = false;
+  lines.position.copy(points.position);
+  pivot.add(lines);
+
+  /* fireworks hang off the camera so the curtain always fills the screen */
+  const F = buildFireworks();
+  const fgeo = new THREE.BufferGeometry();
+  add(fgeo,"position",F.pos,3); add(fgeo,"aVel",F.vel,3); add(fgeo,"aBirth",F.birth,1); add(fgeo,"aLife",F.life,1);
+  add(fgeo,"aColor",F.col,3); add(fgeo,"aSize",F.size,1); add(fgeo,"aKind",F.kind,1);
+  const fu = {uFire:{value:0}, uScale:{value:600}, uHalf:{value:new THREE.Vector2(5,4)}};
+  const fmat = new THREE.ShaderMaterial({
+    uniforms:fu, transparent:true, depthTest:false, depthWrite:false, blending:THREE.AdditiveBlending,
+    vertexShader:`
+      attribute vec3 aVel; attribute float aBirth, aLife, aSize, aKind; attribute vec3 aColor;
+      uniform float uFire, uScale; uniform vec2 uHalf;
+      varying vec3 vC; varying float vA;
+      void main(){
+        float t = uFire - aBirth;
+        if(t < 0.0 || t > aLife){ gl_Position = vec4(2.0,2.0,2.0,1.0); gl_PointSize = 0.0; vA = 0.0; vC = aColor; return; }
+        vec3 p;
+        if(aKind < 0.5){
+          float k = 1.7, e = (1.0 - exp(-k*t))/k;
+          p = position + aVel*e;
+          p.y -= (0.7/k) * (t - e);
+        } else {
+          p = position + aVel*t;
+        }
+        float a = pow(1.0 - t/aLife, 1.4) * (0.7 + 0.3*sin(t*28.0 + aBirth*91.0 + position.x*7.0));
+        float s = aSize * (1.0 + 2.2*exp(-t*7.0));
+        vec3 w = vec3(p.x*uHalf.x, p.y*uHalf.y, -12.0 + p.z);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(w, 1.0);
+        gl_PointSize = s * uScale / 12.0 * 2.0;
+        vC = aColor; vA = a;
+      }`,
+    fragmentShader:`
+      varying vec3 vC; varying float vA;
+      void main(){
+        float d = length(gl_PointCoord - 0.5);
+        float f = smoothstep(0.5, 0.0, d);
+        gl_FragColor = vec4(vC, vA * f * f);
+      }`
+  });
+  const fire = new THREE.Points(fgeo, fmat);
+  fire.frustumCulled = false; fire.renderOrder = 10;
+  camera.add(fire);
+
+  let baseDist = 12, bouqDist = 18;
+  function fit(){
+    const W = innerWidth, H = innerHeight;
+    renderer.setSize(W, H, false);
+    camera.aspect = W/H;
+    const th = Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+    const sceneW = camera.aspect < 0.8 ? 7.4 : 9.6;
+    baseDist = Math.max((9.2/2)/th, (sceneW/2)/(camera.aspect*th));
+    bouqDist = Math.max((11.6/2)/th, (10.4/2)/(camera.aspect*th));
+    camera.updateProjectionMatrix();
+    uniforms.uScale.value = fu.uScale.value = renderer.domElement.height/(2*th);
+    const hh = 12*th; fu.uHalf.value.set(hh*camera.aspect, hh);
+  }
+  addEventListener("resize", fit); fit();
+
+  /* ---------- fixed breeze: same gentle sway for everyone, no input ---------- */
+  const breeze = time => [
+    0.17*Math.sin(time*0.55) + 0.07*Math.sin(time*1.35 + 1.0) + 0.05,
+    0.06*Math.sin(time*0.43 + 0.5)
+  ];
+
+  /* ---------- the only input: drag to rotate the view ---------- */
+  let rotY = 0, rotX = 0, drag = false, lx = 0, ly = 0;
+  const cv = renderer.domElement;
+  cv.addEventListener("pointerdown", e => { drag = true; lx = e.clientX; ly = e.clientY; try{cv.setPointerCapture(e.pointerId);}catch(_){} });
+  addEventListener("pointerup", () => { drag = false; });
+  addEventListener("pointermove", e => {
+    if(!drag) return;
+    rotY = clamp(rotY + (e.clientX - lx)*0.006, -1.1, 1.1);
+    rotX = clamp(rotX + (e.clientY - ly)*0.004, -0.4, 0.4);
+    lx = e.clientX; ly = e.clientY;
+  });
+
+  /* ---------- sound cue sheet (seconds on the main timeline) ---------- */
+  const events = [];
+  F.shells.forEach(([tt, x]) => events.push({t:tt + 0.05, name:"boom", arg:x}));
+  plants.forEach((d,i) => events.push({t:3.0 + (0.4 + (i/nPlants)*0.3 + 0.18)/1.35*15.5, name:"bloom", arg:i}));
+  events.push({t:T_SEP, name:"whoosh"}, {t:T_SEP + 1.4, name:"fall"});
+  plants.filter(d => !d.wilt).forEach(d => {
+    const rank = Math.round((d.tg - T_G0)/GAP);
+    events.push({t:d.tg, name:"swoosh"}, {t:d.tg + DUR*0.88, name:"land", arg:rank});
+  });
+  events.push({t:T_BOW + 0.2, name:"bow"});
+  events.sort((a,b) => a.t - b.t);
+  let ei = 0;
+  const muteBtn = document.getElementById("mute");
+  muteBtn.addEventListener("click", () => {
+    const m = muteBtn.textContent === "sound on";
+    SFX.setMuted(m); muteBtn.textContent = m ? "sound off" : "sound on";
+  });
+
+  /* ---------- start page + title timeline ---------- */
+  let started = false, t = 0, T = 0, titleState = 0;
+  function setTitle(n){ // 0 hidden-intro, 1 shown-intro, 2 corner
+    titleState = n;
+    title.classList.toggle("intro", n < 2);
+    title.classList.toggle("show", n === 1);
+  }
+  function begin(){
+    if(started) return;
+    started = true;
+    SFX.init(); SFX.resume(); SFX.play({name:"ignite"});
+    muteBtn.classList.add("on");
+    ei = 0;
+    startEl.classList.add("gone");
+    if(reduce){ T = 100; setTitle(2); hint.classList.add("on"); }
+    else T = 0;
+  }
+  goBtn.addEventListener("click", begin);
+  document.getElementById("replay").addEventListener("click", () => {
+    T = 0; ei = 0; SFX.resume(); SFX.play({name:"ignite"});
+    hint.classList.remove("on"); bar.classList.remove("on"); setTitle(0);
+  });
+
+  goBtn.textContent = coarse ? "tap to begin" : "click to begin";
+  goBtn.disabled = false;
+  setTitle(1);
+
+  /* ---------- poses: garden -> scatter apart -> fly together one by one ---------- */
+  const ease = x => x*x*(3-2*x);
+  const qId = new THREE.Quaternion(), tq = new THREE.Quaternion(), tp = new V3();
+  function updatePoses(T){
+    plants.forEach((d,i) => {
+      const a = ease(clamp((T - T_SEP - d.sepDelay)/4.5, 0, 1));
+      if(d.wilt){                                        // the wilted ones fall away
+        uPos[i].set(d.H.x, d.H.y - 7*a*a, d.H.z + 0.5*a); uQua[i].set(0,0,0,1);
+        uScl[i] = Math.max(0.001, 1 - ease(clamp(a*1.15,0,1))); uShow[i] = 0;
+        return;
+      }
+      const g = ease(clamp((T - d.tg)/DUR, 0, 1)), lift = Math.sin(Math.PI*g);
+      tp.copy(d.H).lerp(d.Ps, a).lerp(d.Pb, g);
+      tp.y += 2.0*lift + 0.12*Math.sin(T*1.3 + i*1.7)*a*(1-g); tp.z += 1.6*lift;
+      tq.copy(qId).slerp(d.qs, a).slerp(d.qb, g);
+      uPos[i].copy(tp); uQua[i].set(tq.x, tq.y, tq.z, tq.w);
+      uScl[i] = mix(mix(1, d.ss, a), d.sb, g);
+      uShow[i] = ease(clamp((T - T_SEP - 0.2)/1.6, 0, 1));
+    });
+    uShow[15] = ease(clamp((T - T_SEP)/3, 0, 1));          // the grey streaks fade out
+  }
+
+  /* ---------- loop ---------- */
+  let last = performance.now();
+  function frame(now){
+    const dt = Math.min(0.033, (now-last)/1000); last = now;
+    t += dt;
+    if(started) T += dt;
+
+    while(started && ei < events.length && events[ei].t <= T){
+      if(T - events[ei].t < 0.6) SFX.play(events[ei]);
+      ei++;
+    }
+    if(titleState === 0 && T > 0.5) setTitle(1);
+    if(titleState === 1 && started && T > 11) setTitle(2);
+    if(started && T > 16) hint.classList.add("on");
+    if(started && T > T_BOW + 6) bar.classList.add("on");
+
+    const x = clamp(T/19, 0, 1), e = 1 - Math.pow(1-x, 3);
+    const zf = mix(0.4, 1, e), ty = mix(-3.0, 0.0, e);
+    const tc = ease(clamp((T - T_SEP)/7, 0, 1));                 // camera glides from garden to bouquet framing
+    const camY = mix(ty, 0.9, tc), dist = mix(baseDist*zf, bouqDist, tc), el = 0.5*tc;
+    camera.position.set(0, camY + dist*Math.sin(el), dist*Math.cos(el)); camera.lookAt(0, camY, 0);
+    updatePoses(T);
+
+    const w = breeze(t);
+    uniforms.uTime.value = t;
+    uniforms.uBloom.value = Math.max(0, (T-3.0)/15.5*1.35);
+    uniforms.uSway.value.set(w[0], w[1]);
+    fu.uFire.value = T*0.7;
+    const sp = Math.max(0, T - T_BOW);
+    pivot.rotation.y = rotY + 0.12*Math.sin(t*0.2) + 0.6*Math.sin(sp*0.28)*smooth(0,3,sp);
+    pivot.rotation.x = rotX;
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__lily = {sfx:SFX, nEvents:events.length, begin, setT:v => { started = true; startEl.classList.add("gone"); T = v; }, particles:A.t.length, lines:LN.t.length/2};
+}
+requestAnimationFrame(() => setTimeout(boot, 30));
+})();
+</script>
+</body>
+</html>
